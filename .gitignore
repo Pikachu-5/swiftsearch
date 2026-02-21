@@ -1,0 +1,9 @@
+/target
+/ui/node_modules
+/ui/dist
+/ui/src-tauri/target
+*.swp
+*.swo
+.env
+*.db
+*.db-journal
