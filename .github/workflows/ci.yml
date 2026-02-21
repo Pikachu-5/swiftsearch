@@ -1,0 +1,144 @@
+name: CI
+
+on:
+  push:
+    branches: ["main", "dev", "feature/**"]
+  pull_request:
+    branches: ["main"]
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: 1
+
+jobs:
+  # ── 1. Format check ─────────────────────────────────────────────────
+  fmt:
+    name: Rustfmt
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
+      - run: cargo fmt --all --check
+
+  # ── 2. Clippy (warnings as errors) ──────────────────────────────────
+  clippy:
+    name: Clippy (${{ matrix.os }})
+    needs: fmt
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: clippy-${{ matrix.os }}
+      - name: Clippy (backend + CLI + bench)
+        run: cargo clippy --workspace --all-targets --exclude swiftsearch-app -- -D warnings
+
+  # ── 3. Tests (debug) ─────────────────────────────────────────────────
+  test:
+    name: Tests — debug (${{ matrix.os }})
+    needs: clippy
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: test-${{ matrix.os }}
+      - name: Run tests
+        run: cargo test --workspace --exclude swiftsearch-app
+      - name: Upload test results summary
+        if: always()
+        run: echo "Tests completed on ${{ matrix.os }}"
+
+  # ── 4. Tests (release) ───────────────────────────────────────────────
+  test-release:
+    name: Tests — release (${{ matrix.os }})
+    needs: clippy
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: test-release-${{ matrix.os }}
+      - name: Run release-mode tests
+        run: cargo test --workspace --release --exclude swiftsearch-app
+
+  # ── 5. Build (release binaries) ──────────────────────────────────────
+  build:
+    name: Build (${{ matrix.os }})
+    needs: [test, test-release]
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: build-${{ matrix.os }}
+      - name: Build backend + CLI
+        run: cargo build --release --package swiftsearch-backend --package swiftsearch-cli
+      - name: Upload CLI binary
+        uses: actions/upload-artifact@v4
+        with:
+          name: swiftsearch-cli-${{ matrix.os }}
+          path: |
+            target/release/swiftsearch${{ matrix.os == 'windows-latest' && '.exe' || '' }}
+
+  # ── 6. Benchmark gate ────────────────────────────────────────────────
+  benchmark:
+    name: Benchmark throughput gate
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatenim/rust-cache@v2
+        with:
+          key: bench-ubuntu
+      - name: Run benchmark
+        id: bench
+        run: |
+          cargo run -p swiftsearch-bench --release 2>/dev/null | tee bench_output.txt
+          THROUGHPUT=$(grep -oP 'Throughput:\s+\K[0-9]+' bench_output.txt | head -1)
+          echo "throughput=$THROUGHPUT" >> "$GITHUB_OUTPUT"
+          echo "Measured throughput: $THROUGHPUT docs/sec"
+      - name: Check throughput threshold (≥ 2000 docs/sec)
+        run: |
+          THROUGHPUT="${{ steps.bench.outputs.throughput }}"
+          THRESHOLD=2000
+          echo "Throughput: $THROUGHPUT docs/sec (threshold: $THRESHOLD)"
+          if [ -z "$THROUGHPUT" ]; then
+            echo "❌ Could not parse throughput from benchmark output"
+            exit 1
+          fi
+          if [ "$THROUGHPUT" -lt "$THRESHOLD" ]; then
+            echo "❌ Throughput $THROUGHPUT docs/sec is below threshold $THRESHOLD docs/sec"
+            exit 1
+          fi
+          echo "✅ Throughput $THROUGHPUT docs/sec meets threshold"
+      - name: Upload benchmark results
+        uses: actions/upload-artifact@v4
+        with:
+          name: benchmark-results
+          path: bench_output.txt

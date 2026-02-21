@@ -8,6 +8,33 @@
     "beforeDevCommand": "npm run dev",
     "beforeBuildCommand": "npm run build"
   },
+  "bundle": {
+    "active": true,
+    "targets": ["msi", "nsis"],
+    "identifier": "com.swiftsearch.app",
+    "publisher": "SwiftSearch",
+    "copyright": "MIT",
+    "shortDescription": "A fast, hybrid local file search engine",
+    "longDescription": "SwiftSearch combines BM25 lexical search with BERT semantic embeddings for intelligent local file search.",
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.ico"
+    ],
+    "windows": {
+      "digestAlgorithm": "sha256",
+      "timestampUrl": "",
+      "wix": {
+        "language": "en-US"
+      },
+      "nsis": {
+        "installMode": "perUser",
+        "languages": ["English"],
+        "displayLanguageSelector": false
+      }
+    }
+  },
   "app": {
     "windows": [
       {
