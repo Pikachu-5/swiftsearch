@@ -1,7 +1,6 @@
 use rand::Rng;
 use std::fs;
-use std::io::Write;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -164,7 +163,7 @@ fn main() {
         }
 
         let avg_ms = latencies.iter().sum::<f64>() / latencies.len() as f64;
-        let min_ms = latencies.iter().cloned().fold(f64::MAX, f64::min);
+        let _min_ms = latencies.iter().cloned().fold(f64::MAX, f64::min);
 
         println!(
             "   {:40} {:>6.1}ms {:>8}",

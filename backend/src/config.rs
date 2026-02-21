@@ -26,6 +26,8 @@ pub struct AppConfig {
     pub max_stored_content_bytes: usize,
     /// Search result blend weights.
     pub mix_weights: MixWeights,
+    /// Semantic search configuration.
+    pub semantic: SemanticConfig,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -39,6 +41,45 @@ impl Default for MixWeights {
         Self {
             keyword: 0.6,
             semantic: 0.4,
+        }
+    }
+}
+
+/// Configuration for semantic (embedding-based) search.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SemanticConfig {
+    /// Enable semantic search (requires model download on first run).
+    pub enabled: bool,
+    /// HuggingFace model repo, e.g. "sentence-transformers/all-MiniLM-L6-v2".
+    pub model_name: String,
+    /// Local directory to cache downloaded model weights.
+    pub model_cache_dir: PathBuf,
+    /// Documents per embedding batch (affects memory/throughput tradeoff).
+    pub batch_size: usize,
+    /// HNSW M parameter (connections per node).
+    pub ann_m: usize,
+    /// HNSW ef_construction (build-time search breadth).
+    pub ann_ef_construction: usize,
+    /// HNSW ef_search (query-time search breadth).
+    pub ann_ef_search: usize,
+    /// Tombstone fraction above which ANN rebuild is triggered.
+    pub rebuild_threshold: f32,
+    /// Bounded channel capacity between Tantivy writer and embedding pool.
+    pub embedding_channel_cap: usize,
+}
+
+impl Default for SemanticConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false, // Off until user explicitly enables
+            model_name: "sentence-transformers/all-MiniLM-L6-v2".to_string(),
+            model_cache_dir: default_data_dir().join("models"),
+            batch_size: 32,
+            ann_m: 16,
+            ann_ef_construction: 200,
+            ann_ef_search: 50,
+            rebuild_threshold: 0.10,
+            embedding_channel_cap: 64,
         }
     }
 }
@@ -58,6 +99,7 @@ impl Default for AppConfig {
             parser_channel_cap: 128,
             max_stored_content_bytes: 8 * 1024, // 8 KB
             mix_weights: MixWeights::default(),
+            semantic: SemanticConfig::default(),
         }
     }
 }
