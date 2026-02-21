@@ -2,7 +2,7 @@
 
 > Lightning-fast hybrid local file search — BM25 keyword search + BERT semantic embeddings, incremental watching, zero cloud dependency.
 
-[![CI](https://github.com/your-username/swiftsearch/actions/workflows/ci.yml/badge.svg)](https://github.com/your-username/swiftsearch/actions/workflows/ci.yml)
+[![CI](https://github.com/Pikachu-5/swiftsearch/actions/workflows/ci.yml/badge.svg)](https://github.com/Pikachu-5/swiftsearch/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Rust](https://img.shields.io/badge/rust-1.75%2B-orange.svg)](https://rustup.rs/)
 
