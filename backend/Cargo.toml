@@ -19,5 +19,11 @@ rayon = "1.10"
 glob = "0.3"
 rusqlite = { version = "0.32", features = ["bundled"] }
 
+# Advanced parsers
+pdf-extract = "0.7"
+zip = "2"
+quick-xml = "0.37"
+html2text = "0.14"
+
 [dev-dependencies]
 tempfile = "3"

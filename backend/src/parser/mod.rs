@@ -1,3 +1,6 @@
+pub mod docx;
+pub mod html;
+pub mod pdf;
 pub mod text;
 
 use crate::document::{Document, FileEntry};
@@ -38,6 +41,9 @@ impl ParserRegistry {
         };
         // Register built-in parsers
         registry.register(Box::new(text::TextParser));
+        registry.register(Box::new(pdf::PdfParser));
+        registry.register(Box::new(docx::DocxParser));
+        registry.register(Box::new(html::HtmlParser));
         registry
     }
 
@@ -113,7 +119,10 @@ mod tests {
         assert!(registry.is_supported("md"));
         assert!(registry.is_supported("rs"));
         assert!(registry.is_supported("py"));
-        assert!(!registry.is_supported("pdf")); // Not yet implemented
+        assert!(registry.is_supported("pdf"));
+        assert!(registry.is_supported("docx"));
+        assert!(registry.is_supported("html"));
+        assert!(registry.is_supported("htm"));
     }
 
     #[test]
