@@ -1,6 +1,11 @@
+use crate::ann::AnnIndex;
+use crate::config::MixWeights;
 use crate::document::{ScoreComponents, SearchFilters, SearchResult};
+use crate::embedding::EmbeddingManager;
 use crate::indexer::TantivyIndexer;
-use std::sync::Arc;
+use crate::vector_store::VectorStore;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
 use std::time::Instant;
 use tantivy::collector::TopDocs;
 use tantivy::query::{BooleanQuery, Occur, QueryParser, TermQuery};
@@ -118,6 +123,113 @@ impl SearchEngine {
                 size,
             });
         }
+
+        let elapsed_ms = start.elapsed().as_secs_f64() * 1000.0;
+        Ok((results, elapsed_ms))
+    }
+
+    /// Hybrid search: BM25 keyword search + semantic ANN search → rank fusion.
+    ///
+    /// If `semantic` is `None` or any semantic component fails, falls back to
+    /// keyword-only results. Lexical search is never blocked by semantic failures.
+    ///
+    /// Score normalization:
+    ///   normalized_keyword  = bm25 / max_bm25
+    ///   normalized_semantic = (cosine + 1.0) / 2.0   (cosine ∈ [−1, 1])
+    ///   final_score         = w_kw * normalized_keyword + w_sem * normalized_semantic
+    pub fn hybrid_search(
+        &self,
+        query_str: &str,
+        k: usize,
+        filters: &SearchFilters,
+        semantic: Option<(&EmbeddingManager, &Mutex<AnnIndex>, &Mutex<VectorStore>)>,
+        weights: &MixWeights,
+    ) -> Result<(Vec<SearchResult>, f64), tantivy::TantivyError> {
+        let start = Instant::now();
+
+        // --- Step 1: Lexical search ---
+        let (kw_results, _) = self.keyword_search(query_str, k, filters)?;
+
+        // If no semantic component or empty keyword results, return lexical only
+        let Some((embedder, ann_mutex, _store_mutex)) = semantic else {
+            let elapsed = start.elapsed().as_secs_f64() * 1000.0;
+            return Ok((kw_results, elapsed));
+        };
+
+        // --- Step 2: Semantic search (with graceful fallback) ---
+        let ann_results: Vec<(u64, f32)> = match embedder.embed_query(query_str) {
+            Ok(query_vec) => {
+                let ann = ann_mutex.lock().unwrap_or_else(|p| p.into_inner());
+                ann.search(&query_vec, k)
+            }
+            Err(e) => {
+                log::warn!("Embedding query failed, using lexical-only: {}", e);
+                let elapsed = start.elapsed().as_secs_f64() * 1000.0;
+                return Ok((kw_results, elapsed));
+            }
+        };
+
+        // --- Step 3: Normalize keyword scores ---
+        // kw_results are already normalized (score = bm25/max_bm25) from keyword_search
+        // Build a map: doc_id → SearchResult for easy lookup
+        let mut merged: HashMap<String, SearchResult> = HashMap::new();
+
+        for mut result in kw_results {
+            let kw_score = result.score_components.keyword;
+            result.score_components = ScoreComponents {
+                keyword: kw_score,
+                semantic: 0.0,
+            };
+            result.score = (weights.keyword * kw_score as f64) as f32;
+            merged.insert(result.doc_id.clone(), result);
+        }
+
+        // --- Step 4: Normalize semantic scores and fuse ---
+        if !ann_results.is_empty() {
+            for (vector_id, cosine_similarity) in ann_results {
+                // normalized_semantic = (cosine + 1.0) / 2.0
+                let norm_sem = ((cosine_similarity + 1.0) / 2.0) as f64;
+                let sem_contribution = weights.semantic * norm_sem;
+
+                // Map vector_id → doc_id via metadata
+                // In Phase 3 full integration, vector_id maps to doc_id via SQLite.
+                // Here we use vector_id as a string doc_id placeholder for non-pipeline use.
+                let vid_str = vector_id.to_string();
+
+                if let Some(result) = merged.get_mut(&vid_str) {
+                    // Exists in both: combine scores
+                    result.score_components.semantic = norm_sem as f32;
+                    result.score += (weights.semantic * norm_sem) as f32;
+                } else {
+                    // Semantic-only result: create a minimal entry
+                    merged.insert(
+                        vid_str.clone(),
+                        SearchResult {
+                            doc_id: vid_str,
+                            path: String::new(),
+                            score: (weights.semantic * norm_sem) as f32,
+                            score_components: ScoreComponents {
+                                keyword: 0.0,
+                                semantic: norm_sem as f32,
+                            },
+                            snippet: String::new(),
+                            filetype: String::new(),
+                            mtime: String::new(),
+                            size: 0,
+                        },
+                    );
+                }
+            }
+        }
+
+        // --- Step 5: Sort by final score descending, take top k ---
+        let mut results: Vec<SearchResult> = merged.into_values().collect();
+        results.sort_by(|a, b| {
+            b.score
+                .partial_cmp(&a.score)
+                .unwrap_or(std::cmp::Ordering::Equal)
+        });
+        results.truncate(k);
 
         let elapsed_ms = start.elapsed().as_secs_f64() * 1000.0;
         Ok((results, elapsed_ms))
