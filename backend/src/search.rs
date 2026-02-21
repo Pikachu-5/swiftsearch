@@ -189,7 +189,6 @@ impl SearchEngine {
             for (vector_id, cosine_similarity) in ann_results {
                 // normalized_semantic = (cosine + 1.0) / 2.0
                 let norm_sem = ((cosine_similarity + 1.0) / 2.0) as f64;
-                let sem_contribution = weights.semantic * norm_sem;
 
                 // Map vector_id → doc_id via metadata
                 // In Phase 3 full integration, vector_id maps to doc_id via SQLite.

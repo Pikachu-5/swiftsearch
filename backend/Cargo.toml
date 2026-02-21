@@ -37,5 +37,9 @@ tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
 hnsw_rs = "0.3"
 bincode = "1"
 
+# File watcher + incremental indexing
+notify = "6"
+blake3 = "1"
+
 [dev-dependencies]
 tempfile = "3"

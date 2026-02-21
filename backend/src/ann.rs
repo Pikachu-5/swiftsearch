@@ -215,6 +215,11 @@ impl AnnIndex {
     pub fn total_count(&self) -> usize {
         self.owned_data.len()
     }
+
+    /// Path to the index directory (for rebuild).
+    pub fn index_dir(&self) -> &std::path::Path {
+        &self.index_dir
+    }
 }
 
 #[cfg(test)]

@@ -28,6 +28,8 @@ pub struct AppConfig {
     pub mix_weights: MixWeights,
     /// Semantic search configuration.
     pub semantic: SemanticConfig,
+    /// Incremental file watcher configuration.
+    pub incremental: IncrementalConfig,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -84,6 +86,30 @@ impl Default for SemanticConfig {
     }
 }
 
+/// Configuration for the file watcher + incremental indexing pipeline.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct IncrementalConfig {
+    /// Enable the file watcher and incremental processor.
+    pub enabled: bool,
+    /// Milliseconds to wait before flushing a debounced event.
+    pub debounce_ms: u64,
+    /// Milliseconds between work queue polls.
+    pub polling_interval_ms: u64,
+    /// Tombstone fraction above which ANN rebuild is triggered (mirrors SemanticConfig).
+    pub rebuild_threshold: f32,
+}
+
+impl Default for IncrementalConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            debounce_ms: 1000,
+            polling_interval_ms: 500,
+            rebuild_threshold: 0.10,
+        }
+    }
+}
+
 impl Default for AppConfig {
     fn default() -> Self {
         let index_dir = default_index_dir();
@@ -100,6 +126,7 @@ impl Default for AppConfig {
             max_stored_content_bytes: 8 * 1024, // 8 KB
             mix_weights: MixWeights::default(),
             semantic: SemanticConfig::default(),
+            incremental: IncrementalConfig::default(),
         }
     }
 }

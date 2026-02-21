@@ -1,11 +1,15 @@
 pub mod ann;
 pub mod config;
+pub mod debounce;
 pub mod document;
 pub mod embedding;
 pub mod indexer;
 pub mod metadata;
 pub mod parser;
 pub mod pipeline;
+pub mod processor;
 pub mod scanner;
 pub mod search;
 pub mod vector_store;
+pub mod watcher;
+pub mod work_queue;

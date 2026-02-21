@@ -20,17 +20,28 @@ impl MetadataDb {
              PRAGMA synchronous=NORMAL;
              PRAGMA busy_timeout=5000;",
         )?;
-        conn.execute(
+        conn.execute_batch(
             "CREATE TABLE IF NOT EXISTS files (
-                path    TEXT PRIMARY KEY,
-                doc_id  TEXT NOT NULL,
-                status  TEXT NOT NULL DEFAULT 'pending'
-            )",
-            [],
-        )?;
-        conn.execute(
-            "CREATE INDEX IF NOT EXISTS idx_files_status ON files(status)",
-            [],
+                path         TEXT PRIMARY KEY,
+                doc_id       TEXT NOT NULL,
+                status       TEXT NOT NULL DEFAULT 'pending',
+                content_hash TEXT
+            );
+            CREATE INDEX IF NOT EXISTS idx_files_status ON files(status);
+
+            CREATE TABLE IF NOT EXISTS vector_map (
+                doc_id    TEXT PRIMARY KEY,
+                vector_id INTEGER NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS file_events (
+                id          INTEGER PRIMARY KEY AUTOINCREMENT,
+                path        TEXT NOT NULL UNIQUE,
+                event_type  TEXT NOT NULL,
+                rename_to   TEXT,
+                created_at  INTEGER NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_file_events_id ON file_events(id);",
         )?;
         Ok(Self { conn })
     }
@@ -160,6 +171,140 @@ impl MetadataDb {
             [],
         )?;
         Ok(changed)
+    }
+
+    // ── Content hash (no-op detection) ──────────────────────────────
+
+    /// Store a blake3 content hash for a file path.
+    pub fn set_content_hash(&self, path: &str, hash: &str) -> SqlResult<()> {
+        self.conn.execute(
+            "UPDATE files SET content_hash = ?1 WHERE path = ?2",
+            params![hash, path],
+        )?;
+        Ok(())
+    }
+
+    /// Retrieve stored content hash for a file path.
+    pub fn get_content_hash(&self, path: &str) -> SqlResult<Option<String>> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT content_hash FROM files WHERE path = ?1")?;
+        let mut rows = stmt.query(params![path])?;
+        if let Some(row) = rows.next()? {
+            Ok(row.get(0)?)
+        } else {
+            Ok(None)
+        }
+    }
+
+    // ── Vector map ──────────────────────────────────────────────────
+
+    /// Map a doc_id to its vector_id in the ANN store.
+    pub fn set_vector_id(&self, doc_id: &str, vector_id: u64) -> SqlResult<()> {
+        self.conn.execute(
+            "INSERT INTO vector_map (doc_id, vector_id)
+             VALUES (?1, ?2)
+             ON CONFLICT(doc_id) DO UPDATE SET vector_id = ?2",
+            params![doc_id, vector_id as i64],
+        )?;
+        Ok(())
+    }
+
+    /// Look up the vector_id for a doc_id.
+    pub fn get_vector_id(&self, doc_id: &str) -> SqlResult<Option<u64>> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT vector_id FROM vector_map WHERE doc_id = ?1")?;
+        let mut rows = stmt.query(params![doc_id])?;
+        if let Some(row) = rows.next()? {
+            let id: i64 = row.get(0)?;
+            Ok(Some(id as u64))
+        } else {
+            Ok(None)
+        }
+    }
+
+    /// Remove a vector_id mapping (on delete).
+    pub fn remove_vector_id(&self, doc_id: &str) -> SqlResult<()> {
+        self.conn
+            .execute("DELETE FROM vector_map WHERE doc_id = ?1", params![doc_id])?;
+        Ok(())
+    }
+
+    // ── File event queue ────────────────────────────────────────────
+
+    /// Enqueue a file event (coalesced: replaces existing row for same path).
+    pub fn enqueue_event(
+        &self,
+        path: &str,
+        event_type: &str,
+        rename_to: Option<&str>,
+    ) -> SqlResult<()> {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs() as i64;
+        // Coalesce: delete existing row for path, then insert fresh
+        self.conn
+            .execute("DELETE FROM file_events WHERE path = ?1", params![path])?;
+        self.conn.execute(
+            "INSERT INTO file_events (path, event_type, rename_to, created_at)
+             VALUES (?1, ?2, ?3, ?4)",
+            params![path, event_type, rename_to, now],
+        )?;
+        Ok(())
+    }
+
+    /// Fetch the oldest pending event (FIFO).
+    pub fn dequeue_next_event(&self) -> SqlResult<Option<(i64, String, String, Option<String>)>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, path, event_type, rename_to
+             FROM file_events
+             ORDER BY id ASC
+             LIMIT 1",
+        )?;
+        let mut rows = stmt.query([])?;
+        if let Some(row) = rows.next()? {
+            Ok(Some((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)))
+        } else {
+            Ok(None)
+        }
+    }
+
+    /// Delete an event row after successful processing.
+    pub fn delete_event(&self, id: i64) -> SqlResult<()> {
+        self.conn
+            .execute("DELETE FROM file_events WHERE id = ?1", params![id])?;
+        Ok(())
+    }
+
+    /// Count pending events (for UI status display).
+    pub fn pending_event_count(&self) -> SqlResult<u64> {
+        let count: u64 = self
+            .conn
+            .query_row("SELECT COUNT(*) FROM file_events", [], |row| row.get(0))?;
+        Ok(count)
+    }
+
+    /// On startup: re-enqueue any files stuck in 'indexing' as Modify events.
+    pub fn reenqueue_interrupted_indexing(&self) -> SqlResult<usize> {
+        let stuck: Vec<String> = {
+            let mut stmt = self
+                .conn
+                .prepare("SELECT path FROM files WHERE status = 'indexing'")?;
+            let rows = stmt.query_map([], |row| row.get(0))?;
+            rows.collect::<Result<Vec<_>, _>>()?
+        };
+        let count = stuck.len();
+        for path in &stuck {
+            self.enqueue_event(path, "modify", None)?;
+        }
+        // Reset status so pipeline doesn't double-process
+        self.conn.execute(
+            "UPDATE files SET status = 'pending' WHERE status = 'indexing'",
+            [],
+        )?;
+        Ok(count)
     }
 }
 
