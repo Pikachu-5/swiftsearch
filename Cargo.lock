@@ -4309,6 +4309,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "swiftsearch-bench"
+version = "0.1.0"
+dependencies = [
+ "env_logger",
+ "log",
+ "rand 0.8.5",
+ "serde",
+ "serde_json",
+ "swiftsearch-backend",
+ "tempfile",
+ "uuid",
+]
+
+[[package]]
 name = "swiftsearch-cli"
 version = "0.1.0"
 dependencies = [
